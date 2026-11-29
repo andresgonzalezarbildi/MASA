@@ -11,6 +11,7 @@
   const EXPENDITURE_CONFIG = Object.freeze({
     emaAlpha: 0.10,
     windowDays: 42,
+    restartGapDays: 14,
     minIntakeDays: 14,
     minSpanDays: 18,
     minWeighIns: 8,
@@ -1186,7 +1187,7 @@
         const itemTargetDate = normalizeDate(item.targetDate || item.previousTargetDate);
         if (itemTargetDate && targetDate && itemTargetDate !== targetDate) return false;
         const itemTargetWeight = toNumber(item.targetWeight, toNumber(item.previousTargetWeight, NaN));
-        if (Number.isFinite(itemTargetWeight) && Number.isFinite(targetWeight) && Math.abs(itemTargetWeight - targetWeight) > 0.05) return false;
+        if (profile.goalType !== "maintain" && Number.isFinite(itemTargetWeight) && Number.isFinite(targetWeight) && Math.abs(itemTargetWeight - targetWeight) > 0.05) return false;
         return true;
       })
       .sort((a, b) => String(a.planAnchorDate || a.date || "").localeCompare(String(b.planAnchorDate || b.date || "")));
@@ -1223,22 +1224,22 @@
     return result;
   }
 
-  function calculatePlan(profile = state.profile, weighIns = state.weighIns, overrideWeight = null) {
+  function calculatePlan(profile = state.profile, weighIns = state.weighIns, overrideWeight = null, ignoreRevision = false) {
     const latest = latestWeighIn(weighIns);
     const weight = Number.isFinite(toNumber(overrideWeight, NaN)) ? toNumber(overrideWeight) : latest?.weight;
     if (!Number.isFinite(weight)) return emptyPlan(profile);
 
     const targetWeight = deriveTargetWeight(profile, weight);
     const baseRate = chooseRate(profile, weight, targetWeight);
-    const activeRevision = latestPlanRevision(profile, targetWeight);
+    const activeRevision = ignoreRevision ? null : latestPlanRevision(profile, targetWeight);
     const revisedRate = toNumber(activeRevision?.planRatePct, NaN);
     const rate = Number.isFinite(revisedRate) && profile.goalType !== "maintain"
       ? {
           ...baseRate,
           selected: clamp(revisedRate, 0.01, 2),
           required: requiredRateForDate(profile, weight, targetWeight),
-          capped: revisedRate > baseRate.bounds.suggestedMax,
-          recalibrated: true,
+          capped: revisedRate > baseRate.bounds.suggestedMax || (activeRevision.source === "manual-restart" && baseRate.capped),
+          recalibrated: activeRevision.source !== "manual-restart",
           deadlineRateLimited: Boolean(activeRevision.deadlineRateLimited),
           revisionDate: normalizeDate(activeRevision.planAnchorDate || activeRevision.date)
         }
@@ -5246,19 +5247,129 @@
     const label = score >= 0.72 ? "Alta" : score >= 0.45 ? "Media" : "Baja";
     return { score, alpha, label };
   }
+  // Un período sin registros no equivale a un déficit medido.
+  function registrationPeriods(logs) {
+    const periods = [];
+    for (const day of logs) {
+      const period = periods.at(-1);
+      if (!period || daysBetween(period.at(-1).date, day.date) >= EXPENDITURE_CONFIG.restartGapDays) periods.push([day]);
+      else period.push(day);
+    }
+    return periods;
+  }
+  function loggedIntakeDays() {
+    return Object.keys(state.diary || {}).sort().map(iso => {
+      const totals = diaryTotalsForDate(iso);
+      return { iso, date: parseDate(iso), calories: totals.calories,
+        completed: Boolean(state.completedDays?.[iso]), hasEntries: (state.diary[iso] || []).length > 0 };
+    }).filter(day => day.date && day.iso <= todayISO() && day.hasEntries && Number.isFinite(day.calories) && day.calories > 0);
+  }
+  function latestManualRestartDate() {
+    return (state.calibrationHistory || []).filter(item => item?.source === "manual-restart")
+      .map(item => normalizeDate(item.date)).filter(Boolean).sort().at(-1) || "";
+  }
+  function activeRegistrationDays(logs, restartDate, today) {
+    const recent = registrationPeriods(logs.filter(day => !restartDate || day.iso >= restartDate)).at(-1) || [];
+    return recent.length && daysBetween(recent.at(-1).date, parseDate(today)) < EXPENDITURE_CONFIG.restartGapDays ? recent : [];
+  }
+  function restartCalibration(profile, logs, weighIns, today) {
+    const previous = [...(state.calibrationHistory || [])].filter(item =>
+      item && normalizeDate(item.date) && item.date <= today && Number.isFinite(toNumber(item.newOffset, NaN))
+      && (item.source === "automatic" || (item.source === "manual-restart" && item.calibrationSource !== "formula"))
+    ).sort((a,b) => a.date.localeCompare(b.date)).at(-1);
+    if (previous) return { offset: clamp(toNumber(previous.newOffset, 0), -900, 900), source: "history" };
+    const legacyOffset = toNumber(profile.calibrationOffset, 0);
+    if (legacyOffset !== 0) return { offset: clamp(legacyOffset, -900, 900), source: "history" };
+    const periods = registrationPeriods(logs);
+    const recent = periods.at(-1);
+    if (recent && daysBetween(recent.at(-1).date, parseDate(today)) < EXPENDITURE_CONFIG.restartGapDays) periods.pop();
+    for (const period of periods.reverse()) {
+      const end = period.at(-1).date;
+      const start = addDays(end, -(EXPENDITURE_CONFIG.windowDays - 1));
+      const used = period.filter(day => day.completed && day.date >= start);
+      if (used.length < EXPENDITURE_CONFIG.minIntakeDays) continue;
+      const first = used[0].date, last = used.at(-1).date;
+      const spanDays = Math.round(daysBetween(first,last)) + 1;
+      if (spanDays < EXPENDITURE_CONFIG.minSpanDays) continue;
+      const weights = sortedWeighIns(weighIns).filter(item => {
+        const date = parseDate(item.date);
+        return date && date >= first && date <= last && Number.isFinite(item.weight) && item.weight > 0;
+      });
+      if (weights.length < EXPENDITURE_CONFIG.minWeighIns) continue;
+      if (daysBetween(first,parseDate(weights[0].date)) > 3 || daysBetween(parseDate(weights.at(-1).date),last) > 3) continue;
+      const observedWeekly = expenditureRatePerWeek(weights);
+      const averageCalories = used.reduce((sum,day) => sum + day.calories,0) / used.length;
+      const observedMaintenance = averageCalories - observedWeekly * KG_KCAL / 7;
+      const oldWeight = weights.reduce((sum,item) => sum + item.weight,0) / weights.length;
+      const oldRmr = formulaRmr(profile,oldWeight).value;
+      const oldBase = Number.isFinite(oldRmr) ? oldRmr * toNumber(profile.activityFactor,1.35) : NaN;
+      if (!Number.isFinite(oldBase) || !Number.isFinite(observedWeekly) || !Number.isFinite(observedMaintenance) || observedMaintenance < 1000 || observedMaintenance > 6000) continue;
+      const confidence = expenditureConfidence({intakeDays:used.length,completedDays:used.length,weighInCount:weights.length,spanDays});
+      const offset = clamp(Math.round((observedMaintenance-oldBase)*confidence.alpha),-EXPENDITURE_CONFIG.maxAdjustment,EXPENDITURE_CONFIG.maxAdjustment);
+      return {offset,source:"historical-records",historicalStart:used[0].iso,historicalEnd:used.at(-1).iso};
+    }
+    return {offset:0,source:"formula"};
+  }
+  function manualRestartSuggestion(profile,currentWeight,weighIns,logs,today) {
+    const calibration = restartCalibration(profile,logs,weighIns,today);
+    const nextProfile = {...profile,calibrationOffset:calibration.offset};
+    return {calibration,nextProfile,nextPlan:calculatePlan(nextProfile,weighIns,currentWeight,true)};
+  }
+  function forceRecalculation(fromForm = false) {
+    const latest = latestWeighIn();
+    const currentWeight = fromForm ? toNumber($("#profile-form").elements.currentWeight.value,NaN) : latest?.weight;
+    const draft = fromForm ? profileFromForm() : {...state.profile};
+    const today = todayISO();
+    const error = validateProfile(draft,currentWeight);
+    if (error || (!fromForm && (!latest?.date || daysBetween(parseDate(latest.date),parseDate(today)) > 3 || latest.date > today))) {
+      if (!fromForm) openSettings(false,"profile");
+      setFeedback($("#automatic-adjustment-feedback"),error?.message || "Confirmá tu peso actual antes de recalcular.",true);
+      focusProfileField(error?.field || "currentWeight");
+      return;
+    }
+    const {calibration,nextProfile,nextPlan} = manualRestartSuggestion(draft,currentWeight,state.weighIns,loggedIntakeDays(),today);
+    if (!Number.isFinite(nextPlan.targetCalories)) {
+      if (!fromForm) openSettings(false,"profile");
+      setFeedback($("#automatic-adjustment-feedback"),"Revisá los datos del perfil: no se pudo calcular un objetivo válido.",true);
+      return;
+    }
+    const sourceText = calibration.source === "history" ? "Se conserva la calibración previa."
+      : calibration.source === "historical-records" ? "Se utiliza un período histórico separado con registros completos."
+      : "Sin historial suficiente: se usa la fórmula inicial.";
+    if (!window.confirm("Recalcular desde " + formatKg(currentWeight) + " (peso " + (fromForm ? "confirmado hoy" : "del " + formatDate(latest.date)) + "): " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText + " Estimación provisional: no usa las ingestas recientes ni el cambio de peso durante la pausa. Se conserva el historial y empieza una nueva revisión desde hoy. ¿Aplicar?")) return;
+    const previous = calculatePlan(state.profile,state.weighIns);
+    const previousProfile = state.profile;
+    if (fromForm) state.weighIns = mergeWeighIns(state.weighIns,[{date:today,weight:currentWeight}]);
+    const first = sortedWeighIns(state.weighIns)[0];
+    if (!nextProfile.planStartDate) nextProfile.planStartDate = first?.date || today;
+    if (!Number.isFinite(toNumber(nextProfile.planStartWeight,NaN))) nextProfile.planStartWeight = first?.weight || currentWeight;
+    state.profile = nextProfile;
+    state.calibrationHistory = [...(state.calibrationHistory || []),{
+      date:today,source:"manual-restart",calibrationSource:calibration.source,
+      historicalStart:calibration.historicalStart || null,historicalEnd:calibration.historicalEnd || null,
+      planAnchorDate:today,planAnchorWeight:currentWeight,
+      previousPlanRatePct:previous.rate.selected,planRatePct:nextPlan.rate.selected,
+      previousTargetWeight:previous.targetWeight,targetWeight:nextPlan.targetWeight,
+      previousTargetDate:normalizeDate(previousProfile.goalDate),targetDate:normalizeDate(nextProfile.goalDate),
+      previousGoalType:previousProfile.goalType,goalType:nextProfile.goalType,
+      previousTarget:Math.round(previous.targetCalories),newTarget:Math.round(nextPlan.targetCalories),
+      targetChange:Math.round(nextPlan.targetCalories-previous.targetCalories),
+      deadlineRateLimited:Boolean(nextPlan.rate.capped),newOffset:calibration.offset,reviewOnly:false
+    }].slice(-30);
+    state.configured = true;
+    saveState(state);
+    if (fromForm) {
+      fillProfileForm();
+      updateProfilePreview();
+      setFeedback($("#automatic-adjustment-feedback"),"Objetivo recalculado: " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText);
+    }
+    render();
+  }
+
   function automaticAdjustmentData(profile = state.profile, plan = calculatePlan(profile, state.weighIns), weighIns = state.weighIns) {
     const timing = automaticReviewTiming();
-    const allLogged = Object.keys(state.diary || {}).sort().map(iso => {
-      const totals = diaryTotalsForDate(iso);
-      return {
-        iso,
-        date: parseDate(iso),
-        calories: totals.calories,
-        completed: Boolean(state.completedDays?.[iso]),
-        hasEntries: (state.diary[iso] || []).length > 0
-      };
-    }).filter(day => day.date && day.hasEntries && Number.isFinite(day.calories) && day.calories > 0);
-
+    const restartDate = latestManualRestartDate();
+    const allLogged = activeRegistrationDays(loggedIntakeDays(), restartDate, todayISO());
     const base = {
       ready: false,
       status: "learning",
@@ -5297,7 +5408,8 @@
     const relatedWeighIns = firstDate && lastDate
       ? [...weighIns].filter(item => {
           const date = parseDate(item.date);
-          return date && date >= addDays(firstDate, -3) && date <= addDays(lastDate, 3);
+          return date && item.date <= todayISO() && (!restartDate || item.date >= restartDate)
+            && date >= addDays(firstDate, -3) && date <= addDays(lastDate, 3);
         }).sort((a, b) => a.date.localeCompare(b.date))
       : [];
     const newIntakeDays = timing.lastReviewDate
@@ -7404,6 +7516,8 @@
     $("#confirm-action").addEventListener("click", resetAll);
     $("#apply-recalibration").addEventListener("click", applyRecalibration);
     $("#run-auto-adjustment").addEventListener("click", runAutomaticAdjustment);
+    $("#force-recalibration").addEventListener("click", () => forceRecalculation(false));
+    $("#force-auto-adjustment").addEventListener("click", () => forceRecalculation(true));
 
     $$("[data-add-meal]").forEach(button => button.addEventListener("click", () => openFoodModal(button.dataset.addMeal)));
     $("#global-add-intake").addEventListener("click", openMealPicker);

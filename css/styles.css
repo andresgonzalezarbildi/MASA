@@ -4226,3 +4226,11 @@ html.web-runtime #food-modal .food-scan-action {
   }
 }
 
+
+.recalibration-actions { display: flex; flex-direction: column; gap: 10px; align-items: stretch; min-width: 0; }
+.automatic-adjustment-card > .recalibration-actions { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+@media (max-width: 800px) {
+  .recalibration-panel > .recalibration-actions { grid-column: 1 / -1; }
+  .automatic-adjustment-card > .recalibration-actions { flex-direction: column; }
+  .recalibration-actions > button { width: 100%; }
+}
