@@ -48,3 +48,6 @@ Se rediseñó el editor de equivalencias para Android y pantallas angostas. Cada
 
 v31.1.3
 Se incorpora el recálculo manual al retomar el registro, conservando la calibración previa y separando períodos de aprendizaje después de pausas largas.
+
+v31.1.4
+Los rangos de Progreso se centran en hoy, se incorpora Hasta meta y se distingue la proyección futura de los registros reales. El recálculo manual queda exclusivamente en Ajustes como acción excepcional.

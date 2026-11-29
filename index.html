@@ -15,14 +15,14 @@
     <link href="assets/favicon.svg" rel="icon" type="image/svg+xml" />
     <link href="assets/icon-192.png" rel="apple-touch-icon" />
     <link href="manifest.webmanifest" rel="manifest" />
-    <link href="./css/styles.css?v=31.1.3" rel="stylesheet" />
+    <link href="./css/styles.css?v=31.1.4" rel="stylesheet" />
     <link href="./css/auth.css?v=30.6" rel="stylesheet" />
     <script defer="" src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script defer="" src="./js/config.js?v=30.6"></script>
     <script defer="" src="./js/sync-merge.js?v=31.1.2"></script>
     <script defer="" src="./js/cloud.js?v=31.1.2"></script>
     <script defer="" src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/umd/zxing-browser.min.js"></script>
-    <script defer="" src="./js/app.js?v=31.1.3"></script>
+    <script defer="" src="./js/app.js?v=31.1.4"></script>
 </head>
 
 <body>
@@ -427,10 +427,7 @@
                         <small id="recalibration-note">El cálculo usa el consumo realmente registrado y la tendencia
                             observada del peso.</small>
                     </div>
-                    <div class="recalibration-actions">
-                        <button class="primary-action" hidden id="apply-recalibration" type="button">Revisar ajuste automático</button>
-                        <button class="secondary-action" id="force-recalibration" type="button">Recalcular ahora</button>
-                    </div>
+                    <button class="primary-action" hidden id="apply-recalibration" type="button">Revisar ajuste automático</button>
                 </section>
                 <section class="progress-section">
                     <article class="chart-module">
@@ -457,6 +454,7 @@
                                 <button data-chart-range="1m" type="button">1 mes</button>
                                 <button class="active" data-chart-range="3m" type="button">3 meses</button>
                                 <button data-chart-range="6m" type="button">6 meses</button>
+                                <button data-chart-range="goal" type="button">Hasta meta</button>
                                 <button data-chart-range="all" type="button">Todo</button>
                             </div>
                         </div>
@@ -942,11 +940,12 @@
                                 <div><span>Registro acumulado</span><b>0 días</b></div>
                                 <div><span>Revisión</span><b>Faltan registros</b></div>
                             </div>
-                            <div class="recalibration-actions">
-                                <button class="primary-action" hidden id="run-auto-adjustment" type="button">Revisar ajuste automático</button>
+                            <button class="primary-action" hidden id="run-auto-adjustment" type="button">Revisar ajuste automático</button>
+                            <details class="exceptional-recalculation">
+                                <summary>Recálculo excepcional</summary>
+                                <p>Usalo al retomar el registro después de una pausa, no como ajuste habitual. Recalcula desde tu peso actual y conserva el aprendizaje previo cuando existe.</p>
                                 <button class="secondary-action" id="force-auto-adjustment" type="button">Recalcular ahora</button>
-                            </div>
-                            <small>Si retomás después de una pausa, recalculá desde tu peso actual sin esperar nuevos registros. Se conserva el aprendizaje previo cuando existe.</small>
+                            </details>
                             <small>Usa hasta 42 días, una tendencia exponencial del peso, regresión lineal y
                                 correcciones de hasta 250 kcal. Los días completos aumentan la confianza y cada revisión
                                 requiere registros nuevos.</small>

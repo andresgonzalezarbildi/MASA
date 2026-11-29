@@ -5315,31 +5315,28 @@
     const nextProfile = {...profile,calibrationOffset:calibration.offset};
     return {calibration,nextProfile,nextPlan:calculatePlan(nextProfile,weighIns,currentWeight,true)};
   }
-  function forceRecalculation(fromForm = false) {
-    const latest = latestWeighIn();
-    const currentWeight = fromForm ? toNumber($("#profile-form").elements.currentWeight.value,NaN) : latest?.weight;
-    const draft = fromForm ? profileFromForm() : {...state.profile};
+  function forceRecalculation() {
+    const currentWeight = toNumber($("#profile-form").elements.currentWeight.value, NaN);
+    const draft = profileFromForm();
     const today = todayISO();
     const error = validateProfile(draft,currentWeight);
-    if (error || (!fromForm && (!latest?.date || daysBetween(parseDate(latest.date),parseDate(today)) > 3 || latest.date > today))) {
-      if (!fromForm) openSettings(false,"profile");
-      setFeedback($("#automatic-adjustment-feedback"),error?.message || "Confirmá tu peso actual antes de recalcular.",true);
-      focusProfileField(error?.field || "currentWeight");
+    if (error) {
+      setFeedback($("#automatic-adjustment-feedback"),error.message,true);
+      focusProfileField(error.field);
       return;
     }
     const {calibration,nextProfile,nextPlan} = manualRestartSuggestion(draft,currentWeight,state.weighIns,loggedIntakeDays(),today);
     if (!Number.isFinite(nextPlan.targetCalories)) {
-      if (!fromForm) openSettings(false,"profile");
       setFeedback($("#automatic-adjustment-feedback"),"Revisá los datos del perfil: no se pudo calcular un objetivo válido.",true);
       return;
     }
     const sourceText = calibration.source === "history" ? "Se conserva la calibración previa."
       : calibration.source === "historical-records" ? "Se utiliza un período histórico separado con registros completos."
       : "Sin historial suficiente: se usa la fórmula inicial.";
-    if (!window.confirm("Recalcular desde " + formatKg(currentWeight) + " (peso " + (fromForm ? "confirmado hoy" : "del " + formatDate(latest.date)) + "): " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText + " Estimación provisional: no usa las ingestas recientes ni el cambio de peso durante la pausa. Se conserva el historial y empieza una nueva revisión desde hoy. ¿Aplicar?")) return;
+    if (!window.confirm("Recalcular desde " + formatKg(currentWeight) + " (peso confirmado hoy): " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText + " Estimación provisional: no usa las ingestas recientes ni el cambio de peso durante la pausa. Se conserva el historial y empieza una nueva revisión desde hoy. ¿Aplicar?")) return;
     const previous = calculatePlan(state.profile,state.weighIns);
     const previousProfile = state.profile;
-    if (fromForm) state.weighIns = mergeWeighIns(state.weighIns,[{date:today,weight:currentWeight}]);
+    state.weighIns = mergeWeighIns(state.weighIns,[{date:today,weight:currentWeight}]);
     const first = sortedWeighIns(state.weighIns)[0];
     if (!nextProfile.planStartDate) nextProfile.planStartDate = first?.date || today;
     if (!Number.isFinite(toNumber(nextProfile.planStartWeight,NaN))) nextProfile.planStartWeight = first?.weight || currentWeight;
@@ -5358,11 +5355,9 @@
     }].slice(-30);
     state.configured = true;
     saveState(state);
-    if (fromForm) {
-      fillProfileForm();
-      updateProfilePreview();
-      setFeedback($("#automatic-adjustment-feedback"),"Objetivo recalculado: " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText);
-    }
+    fillProfileForm();
+    updateProfilePreview();
+    setFeedback($("#automatic-adjustment-feedback"),"Objetivo recalculado: " + formatNumber(Math.round(nextPlan.targetCalories)) + " kcal por día. " + sourceText);
     render();
   }
 
@@ -5797,32 +5792,38 @@
   }
 
   function chartDataDates(payload) {
+    const today = parseDate(todayISO());
     return [
       ...payload.weighIns.map(item => item.date),
-      ...Object.keys(state.diary || {})
-    ].map(parseDate).filter(Boolean);
+      ...Object.keys(state.diary || {}).filter(iso => (state.diary[iso] || []).length)
+    ].map(parseDate).filter(date => date && date <= today);
   }
 
-  function latestChartDate(payload) {
-    const dates = chartDataDates(payload);
-    return dates.length ? new Date(Math.max(...dates.map(date => date.getTime()))) : parseDate(todayISO());
+  function chartGoalDate(payload, today) {
+    const requested = parseDate(payload.profile?.goalDate);
+    const estimated = payload.plan?.estimatedDate;
+    const candidates = [requested, estimated].filter(date => date instanceof Date && Number.isFinite(+date) && date > today);
+    return candidates.length ? new Date(Math.max(...candidates.map(Number))) : null;
   }
 
-  function earliestChartDate(payload) {
-    const dates = chartDataDates(payload);
-    return dates.length ? new Date(Math.min(...dates.map(date => date.getTime()))) : null;
-  }
-
+  // Fixed date windows use today, not the last recorded date.
   function chartBounds(payload, includeFuture = false) {
-    if (chartRange === "all") return { start: null, end: null };
-    const months = { "1m": 1, "3m": 3, "6m": 6 }[chartRange] || 3;
-    const latest = latestChartDate(payload);
-    const earliest = earliestChartDate(payload);
-    const requestedStart = addMonths(latest, -months);
-    return {
-      start: earliest && requestedStart < earliest ? earliest : requestedStart,
-      end: includeFuture ? addMonths(latest, months) : latest
-    };
+    const today = parseDate(todayISO());
+    const rangeDays = { "1m": 30, "3m": 90, "6m": 180 }[chartRange] || 90;
+    const goal = chartGoalDate(payload, today);
+    let start, end;
+    if (chartRange === "all") {
+      const dates = chartDataDates(payload);
+      start = dates.length ? new Date(Math.min(...dates.map(Number))) : addDays(today, -15);
+      end = goal || addDays(today, 30);
+    } else if (chartRange === "goal") {
+      start = addDays(today, -15);
+      end = goal || addDays(today, 30);
+    } else {
+      start = addDays(today, -rangeDays / 2);
+      end = addDays(today, rangeDays / 2);
+    }
+    return { start, end: includeFuture ? end : today };
   }
 
   function withinBounds(date, bounds) {
@@ -5936,21 +5937,21 @@
       weight: {
         eyebrow: "PLAN VS REALIDAD",
         title: "Tu peso real frente al camino previsto.",
-        description: "La línea sólida muestra la tendencia real. La punteada conserva cada tramo del plan y empieza una pendiente nueva en cada reajuste.",
+        description: "La línea sólida muestra la tendencia real; la punteada, la proyección del plan. HOY separa los registros de la proyección futura. Elegí Hasta meta para ver la fecha objetivo completa.",
         legend: ["Peso real", "Tendencia", "Plan", "Objetivo"],
         classes: ["legend-real", "legend-trend", "legend-plan", "legend-goal"]
       },
       calories: {
         eyebrow: "CONSUMO VS OBJETIVO",
         title: "Las calorías que registrás frente al número del plan.",
-        description: "Cada barra representa un día: azul por debajo, verde dentro del margen y rojo por encima. Los días todavía abiertos se muestran más transparentes.",
+        description: "Cada barra representa un día: azul por debajo, verde dentro del margen y rojo por encima. Los días todavía abiertos se muestran más transparentes. Después de HOY se muestra solo la referencia del objetivo.",
         legend: ["Por debajo", "Dentro del margen", "Por encima", "Objetivo"],
         classes: ["legend-below", "legend-aligned", "legend-above", "legend-plan"]
       },
       weekly: {
         eyebrow: "PROMEDIO SEMANAL",
         title: "Una lectura más estable de tus calorías.",
-        description: "Cada barra muestra el promedio diario de una semana: azul por debajo, verde dentro del margen y rojo por encima. La línea punteada es el objetivo diario.",
+        description: "Cada barra muestra el promedio diario de una semana: azul por debajo, verde dentro del margen y rojo por encima. La línea punteada es el objetivo diario; el futuro no contiene barras de consumo.",
         legend: ["Por debajo", "Dentro del margen", "Por encima", "Objetivo"],
         classes: ["legend-below", "legend-aligned", "legend-above", "legend-plan"]
       }
@@ -6081,9 +6082,13 @@
     const fixedTargetDate = parseDate(anchors.at(-1)?.targetDate || profile.goalDate);
     const futureWeeks = Math.min(104, Math.max(26, Math.ceil(plan.estimatedWeeks || 52)));
     const fallbackEnd = addDays(latestDataDate, futureWeeks * 7);
-    const finalEnd = fixedTargetDate && lastAnchorDate && fixedTargetDate > lastAnchorDate
-      ? fixedTargetDate
-      : fallbackEnd;
+    const today = parseDate(todayISO());
+    const estimatedDate = plan.estimatedDate;
+    const validEnds = [fixedTargetDate, estimatedDate].filter(date =>
+      date instanceof Date && Number.isFinite(+date) && date > lastAnchorDate && date >= today);
+    const finalEnd = validEnds.length
+      ? new Date(Math.max(...validEnds.map(Number)))
+      : new Date(Math.max(+fallbackEnd, +addDays(today, 90)));
 
     return anchors.map((anchor, index) => {
       const startDate = parseDate(anchor.date);
@@ -6113,13 +6118,31 @@
     renderActiveProgressChart();
   }
 
+  function clipPlanSegment(segment, bounds) {
+    const first = parseDate(segment.points[0]?.date);
+    const last = parseDate(segment.points.at(-1)?.date);
+    if (!first || !last) return { ...segment, points: [] };
+    const start = new Date(Math.max(+first, +bounds.start));
+    const end = new Date(Math.min(+last, +bounds.end));
+    if (start > end) return { ...segment, points: [] };
+    const points = segment.points.filter(item => withinBounds(parseDate(item.date), { start, end }));
+    for (const date of [start, end]) {
+      const iso = toISODate(date);
+      if (!points.some(item => item.date === iso)) {
+        const weight = projectPlanAnchor(segment.anchor, date);
+        if (Number.isFinite(weight)) points.push({ date: iso, weight });
+      }
+    }
+    points.sort((a,b) => a.date.localeCompare(b.date));
+    return { ...segment, points };
+  }
+
   function visibleChartPoints(payload) {
-    const bounds = chartBounds(payload, false);
-    const within = item => withinBounds(parseDate(item.date), bounds);
-    const planSegments = (payload.planSegments || []).map(segment => ({
-      ...segment,
-      points: segment.points.filter(within)
-    })).filter(segment => segment.points.length);
+    const bounds = chartBounds(payload, true);
+    const historical = chartBounds(payload, false);
+    const within = item => withinBounds(parseDate(item.date), historical);
+    const planSegments = (payload.planSegments || []).map(segment => clipPlanSegment(segment, bounds))
+      .filter(segment => segment.points.length);
     return {
       weighIns: payload.weighIns.filter(within),
       trends: payload.trends.filter(within),
@@ -6148,7 +6171,7 @@
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return [];
     if (end <= start) return [start];
 
-    if (chartRange === "1m") {
+    if (daysBetween(start, end) <= 45) {
       const divisions = width < 520 ? 3 : 5;
       const ticks = [];
       const seen = new Set();
@@ -6194,7 +6217,7 @@
     const start = new Date(minDate);
     const end = new Date(maxDate);
     const crossesYears = start.getFullYear() !== end.getFullYear();
-    const options = chartRange === "1m"
+    const options = daysBetween(start, end) <= 45
       ? { day: "2-digit", month: "short" }
       : crossesYears
         ? { month: "short", year: "2-digit" }
@@ -6206,6 +6229,26 @@
       ctx.fillStyle = "rgba(242,239,230,.48)";
       ctx.fillText(new Intl.DateTimeFormat("es-UY", options).format(date), x(date), height - margin.bottom + 11);
     });
+  }
+
+  function drawChartDateMarker(ctx, date, label, minDate, maxDate, height, margin, x, color, row = 0) {
+    if (!date || +date < minDate || +date > maxDate) return;
+    const px = x(date);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.moveTo(px, margin.top);
+    ctx.lineTo(px, height - margin.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.textAlign = px > x(new Date((minDate + maxDate) / 2)) ? "right" : "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(label, px + (ctx.textAlign === "left" ? 4 : -4), margin.top - 4 - row * 11);
+    ctx.restore();
   }
 
   function drawWeightChart(canvas, payload) {
@@ -6220,7 +6263,7 @@
     ].filter(item => item.date && Number.isFinite(item.value));
     if (series.length < 2) return false;
 
-    const margin = { left: 48, right: 18, top: 22, bottom: 36 };
+    const margin = { left: 48, right: 18, top: 35, bottom: 36 };
     let minDate = Math.min(...series.map(item => item.date.getTime()));
     let maxDate = Math.max(...series.map(item => item.date.getTime()));
     if (visible.start) minDate = visible.start.getTime();
@@ -6251,6 +6294,11 @@
     }
 
     drawProgressDateLabels(ctx, minDate, maxDate, width, height, margin, x);
+    drawChartDateMarker(ctx, parseDate(todayISO()), "HOY", minDate, maxDate, height, margin, x, "rgba(242,239,230,.65)");
+    const goalDate = parseDate(payload.profile.goalDate);
+    if (payload.profile.goalType !== "maintain" && goalDate) {
+      drawChartDateMarker(ctx, goalDate, "META " + formatDate(payload.profile.goalDate).slice(0,5), minDate, maxDate, height, margin, x, "#b7a9ff", 1);
+    }
 
     if (Number.isFinite(payload.plan.targetWeight)) {
       ctx.strokeStyle = "rgba(141,124,255,.82)";
@@ -6274,8 +6322,8 @@
   }
 
   function drawProgressCalorieChart(canvas, payload) {
-    const bounds = chartBounds(payload, false);
-    const days = calorieDaysForBounds(bounds);
+    const bounds = chartBounds(payload, true);
+    const days = calorieDaysForBounds(chartBounds(payload, false));
     const prepared = prepareCanvas(canvas);
     if (!prepared) return days.length > 0;
     const { ctx, width, height } = prepared;
@@ -6289,7 +6337,7 @@
     const x = date => margin.left + (date.getTime() - minDate) / Math.max(DAY_MS, maxDate - minDate) * (width - margin.left - margin.right);
     const y = value => margin.top + (maxValue - value) / maxValue * (height - margin.top - margin.bottom);
     const available = width - margin.left - margin.right;
-    const barWidth = Math.max(3, Math.min(22, available / Math.max(days.length * 1.7, 12)));
+    const barWidth = Math.max(2, Math.min(22, available / Math.max(1, (maxDate-minDate) / DAY_MS + 1) * .68));
 
     ctx.font = "10px ui-monospace, monospace";
     ctx.textAlign = "right";
@@ -6323,6 +6371,7 @@
     });
 
     drawProgressDateLabels(ctx, minDate, maxDate, width, height, margin, x);
+    drawChartDateMarker(ctx, parseDate(todayISO()), "HOY", minDate, maxDate, height, margin, x, "rgba(242,239,230,.65)");
     return true;
   }
 
@@ -6397,8 +6446,11 @@
     const maxValue = Math.max(target, ...samples.map(item => item.average), 500) * 1.12;
     const margin = { left: 54, right: 18, top: 22, bottom: 48 };
     const plotWidth = width - margin.left - margin.right;
-    const step = plotWidth / Math.max(1, samples.length);
-    const barWidth = Math.max(12, Math.min(48, step * .58));
+    const bounds = chartBounds(payload, true);
+    const minDate = +bounds.start, maxDate = +bounds.end;
+    const span = Math.max(DAY_MS, maxDate - minDate);
+    const x = date => margin.left + (+date - minDate) / span * plotWidth;
+    const barWidth = Math.max(2, Math.min(48, plotWidth / Math.max(1, span / (DAY_MS * 7)) * .58));
     const y = value => margin.top + (maxValue - value) / maxValue * (height - margin.top - margin.bottom);
 
     ctx.font = "10px ui-monospace, monospace";
@@ -6420,20 +6472,17 @@
     ctx.beginPath(); ctx.moveTo(margin.left, y(target)); ctx.lineTo(width - margin.right, y(target)); ctx.stroke();
     ctx.restore();
 
-    samples.forEach((sample, index) => {
-      const px = margin.left + step * (index + .5);
+    samples.forEach(sample => {
+      const first = Math.max(minDate, +sample.date);
+      const last = Math.min(+parseDate(todayISO()), maxDate, +addDays(sample.date, 6));
+      const px = x(new Date((first + Math.max(first,last)) / 2));
       const top = y(sample.average);
       const tolerance = Math.max(75, target * .05);
       ctx.fillStyle = Math.abs(sample.average - target) <= tolerance ? "#c8ff46" : sample.average > target ? "#ff6b52" : "#58a6ff";
       ctx.fillRect(px - barWidth / 2, top, barWidth, y(0) - top);
-      const labelStep = width < 520 ? Math.max(2, Math.ceil(samples.length / 5)) : Math.max(1, Math.ceil(samples.length / 10));
-      if ((width < 520 ? index % labelStep === 0 : samples.length <= 14 || index % labelStep === 0) || index === samples.length - 1) {
-        ctx.fillStyle = "rgba(242,239,230,.5)";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillText(new Intl.DateTimeFormat("es-UY", { day: "2-digit", month: "short" }).format(sample.date), px, height - margin.bottom + 10);
-      }
     });
+    drawProgressDateLabels(ctx, minDate, maxDate, width, height, margin, x);
+    drawChartDateMarker(ctx, parseDate(todayISO()), "HOY", minDate, maxDate, height, margin, x, "rgba(242,239,230,.65)");
     return true;
   }
 
@@ -7516,8 +7565,7 @@
     $("#confirm-action").addEventListener("click", resetAll);
     $("#apply-recalibration").addEventListener("click", applyRecalibration);
     $("#run-auto-adjustment").addEventListener("click", runAutomaticAdjustment);
-    $("#force-recalibration").addEventListener("click", () => forceRecalculation(false));
-    $("#force-auto-adjustment").addEventListener("click", () => forceRecalculation(true));
+    $("#force-auto-adjustment").addEventListener("click", forceRecalculation);
 
     $$("[data-add-meal]").forEach(button => button.addEventListener("click", () => openFoodModal(button.dataset.addMeal)));
     $("#global-add-intake").addEventListener("click", openMealPicker);

@@ -42,6 +42,7 @@ assert.deepEqual(model.restartCalibration(profile,old.map(d=>({...d,completed:fa
 state.calibrationHistory.push({date:"2026-08-20",source:"automatic",newOffset:-125});
 assert.deepEqual(model.restartCalibration(profile,[...old,...now],weights,today),{offset:-125,source:"history"});
 assert.equal(state.calibrationHistory.length,1);
-assert.match(html,/id="force-recalibration" type="button"/);
+assert.doesNotMatch(html,/id="force-recalibration"/);
+assert.match(html,/<details class="exceptional-recalculation">/);
 assert.match(html,/id="force-auto-adjustment" type="button"/);
 console.log("Manual recalculation tests: OK");

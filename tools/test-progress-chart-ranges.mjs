@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const app = await readFile(new URL("../js/app.js",import.meta.url),"utf8");
+const html = await readFile(new URL("../index.html",import.meta.url),"utf8");
+new Function(app);
+function extract(name) {
+  const start = app.indexOf("  function "+name+"(");
+  assert.ok(start>=0,name);
+  return app.slice(start,app.indexOf("\n  function ",start+1));
+}
+const parseDate = x => x ? new Date(x+"T12:00:00Z") : null;
+const toISODate = x=>x.toISOString().slice(0,10);
+const addDays = (date,days)=>new Date(+date+days*86400000);
+const todayISO=()=>"2026-11-29";
+const state={diary:{"2026-08-01":[{}],"2026-12-02":[{}]}};
+const projectPlanAnchor=(anchor,date)=>anchor.weight-(+date-+parseDate(anchor.date))/86400000*.1;
+const names=["chartDataDates","chartGoalDate","chartBounds","withinBounds","clipPlanSegment","visibleChartPoints"];
+const model=new Function("state","parseDate","toISODate","addDays","todayISO","projectPlanAnchor","let chartRange='1m';\n"+names.map(extract).join("\n")+"\nreturn {"+names.join(",")+",setRange:r=>chartRange=r};")(state,parseDate,toISODate,addDays,todayISO,projectPlanAnchor);
+const payload={profile:{goalDate:"2027-03-01"},plan:{estimatedDate:parseDate("2027-04-01")},weighIns:[{date:"2026-11-28",weight:80},{date:"2026-12-01",weight:79}],trends:[],planSegments:[{anchor:{date:"2026-11-01",weight:82},points:[{date:"2026-11-01",weight:82},{date:"2026-12-20",weight:77.1}]}]};
+const range=(future=true)=>{const b=model.chartBounds(payload,future);return [toISODate(b.start),toISODate(b.end)]};
+assert.deepEqual(range(),["2026-11-14","2026-12-14"]);
+assert.deepEqual(range(false),["2026-11-14","2026-11-29"]);
+const visible=model.visibleChartPoints(payload);
+assert.equal(visible.weighIns.length,1);
+assert.deepEqual(visible.planProjection.map(p=>p.date),["2026-11-14","2026-12-14"]);
+model.setRange("3m");
+assert.deepEqual(range(),["2026-10-15","2027-01-13"]);
+model.setRange("6m");
+assert.equal((+model.chartBounds(payload,true).end-+model.chartBounds(payload,true).start)/86400000,180);
+model.setRange("goal");
+assert.deepEqual(range(),["2026-11-14","2027-04-01"]);
+model.setRange("all");
+assert.deepEqual(range(),["2026-08-01","2027-04-01"]);
+assert.match(html,/data-chart-range="goal"/);
+assert.doesNotMatch(html,/id="force-recalibration"/);
+console.log("Progress date range tests: OK");
