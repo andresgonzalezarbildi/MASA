@@ -11,10 +11,12 @@ import {
 const isNative = () => Boolean(window.Capacitor?.isNativePlatform?.());
 const MasaAuthPlugin = registerPlugin("MasaAuth");
 const MasaNutritionLabelPlugin = registerPlugin("MasaNutritionLabel");
+const MasaWeightWidgetPlugin = registerPlugin("MasaWeightWidget");
 
 window.supabase = { createClient };
 window.MASA_NATIVE = {
   isNative,
+  weightWidget: isNative() ? MasaWeightWidgetPlugin : null,
   async openAuthUrl(url) {
     if (!url) throw new Error("No se recibió la URL de autenticación.");
     if (isNative()) {

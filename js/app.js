@@ -139,6 +139,8 @@
   let selectedHistoryId = null;
   let lastOperationalDay = operationalDayISO();
   let operationalDayTimer = null;
+  let widgetHandling = false;
+  let widgetBooted = false;
 
   const $ = selector => document.querySelector(selector);
   const $$ = selector => Array.from(document.querySelectorAll(selector));
@@ -4967,6 +4969,7 @@
   }
 
   function maybeOpenDailyCheckin() {
+    if (widgetHandling) return;
     const now = new Date();
     if (!dailyRolloverReached(now) || !state.configured) return;
 
@@ -5033,7 +5036,90 @@
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function weightWidgetBridge() {
+    return window.MASA_NATIVE?.weightWidget || null;
+  }
+
+  function syncWeightWidgetStatus() {
+    const widget = weightWidgetBridge();
+    if (!widget || !state) return Promise.resolve();
+    const ready = Boolean(window.MASA_CLOUD?.isAuthenticated() && state.configured && profileIsComplete(state.profile, state.weighIns));
+    const today = operationalDayISO();
+    const loggedDate = ready && state.weighIns.some(item => item.date === today) ? today : "";
+    return widget.setStatus({ ready, loggedDate }).catch(error => {
+      console.warn("[MASA][widget] No se pudo actualizar el widget", error);
+    });
+  }
+
+  async function pinWeightWidget() {
+    const widget = weightWidgetBridge();
+    const feedback = $("#weight-widget-feedback");
+    if (!widget) return;
+    try {
+      await syncWeightWidgetStatus();
+      const result = await widget.pin();
+      setFeedback(feedback, result?.requested
+        ? "Confirmá la colocación del widget en tu pantalla de inicio."
+        : "Mantené presionada la pantalla de inicio, elegí Widgets y buscá MASA · Peso diario.");
+    } catch (error) {
+      setFeedback(feedback, "Agregalo desde la opción Widgets de tu pantalla de inicio.", true);
+    }
+  }
+
+  // Only a launcher tap opens the dialog. No weight or account is accepted from an external Intent.
+  async function handleWeightWidgetRequest(allowUnconfigured = false) {
+    const widget = weightWidgetBridge();
+    const user = window.MASA_CLOUD?.user?.id;
+    if (!widget || !widgetBooted || widgetHandling || !user || !state) return false;
+    const configured = state.configured && profileIsComplete(state.profile, state.weighIns);
+    if (!configured && !allowUnconfigured) return false;
+    widgetHandling = true;
+    let requested = false;
+    try {
+      const request = await widget.consumeRequest();
+      requested = Boolean(request?.requested);
+      if (!requested) return false;
+      if (!configured) {
+        openSettings(true, "profile");
+        return true;
+      }
+      if (state.weighIns.some(item => item.date === operationalDayISO())) {
+        await syncWeightWidgetStatus();
+        await widget.returnHome();
+        return true;
+      }
+      const result = await widget.promptWeight();
+      if (result?.cancelled) {
+        await widget.returnHome();
+        return true;
+      }
+      const weight = boundedInputNumber(result?.weight, 20, 400, NaN);
+      if (!Number.isFinite(weight) || window.MASA_CLOUD?.user?.id !== user) return true;
+      const date = operationalDayISO();
+      state.weighIns = mergeWeighIns(state.weighIns, [{ date, weight }]);
+      state.lastCheckinDate = date;
+      saveState(state);
+      $("#daily-checkin-modal").hidden = true;
+      updateModalBodyState();
+      render();
+      await syncWeightWidgetStatus();
+      // saveState already persists the pending changes for the authenticated account.
+      // Start sync now, but don't keep the home-screen interaction blocked on network latency.
+      const sync = window.MASA_CLOUD.flush().catch(error => console.warn("[MASA][widget] Pesaje pendiente de sincronizar", error));
+      await Promise.race([sync, new Promise(resolve => setTimeout(resolve, 1200))]);
+      await widget.returnHome();
+      return true;
+    } catch (error) {
+      console.warn("[MASA][widget] No se completó el acceso rápido", error);
+      if (requested) window.alert("No se pudo completar el registro rápido. Podés registrar el peso desde MASA.");
+      return requested;
+    } finally {
+      widgetHandling = false;
+    }
+  }
+
   function render() {
+    syncWeightWidgetStatus();
     const configured = state.configured && profileIsComplete(state.profile, state.weighIns);
     $("#empty-state").hidden = configured;
     $("#dashboard").hidden = !configured;
@@ -7533,6 +7619,8 @@
     window.addEventListener("focus", syncOperationalDay);
 
     $("#quick-weight-form").addEventListener("submit", addQuickWeight);
+    $("#pin-weight-widget")?.addEventListener("click", pinWeightWidget);
+    window.addEventListener("masa:weight-widget", () => handleWeightWidgetRequest(true));
     $("#edit-today-weight").addEventListener("click", showWeightEditor);
 
     $("#account-identity-form").addEventListener("submit", saveAccountIdentity);
@@ -7805,6 +7893,7 @@
   }
 
   function cloudRefreshBlocked() {
+    if (widgetHandling) return true;
     return [
       "food-modal",
       "food-editor-modal",
@@ -7993,8 +8082,11 @@
       await window.MASA_CLOUD.requireSession();
       const cachedState = window.MASA_CLOUD.readCachedState();
       renderInitialApplication(cachedState || emptyState());
-
-      refreshCloudStateAfterBoot().finally(() => {
+      widgetBooted = true;
+      const widgetLaunch = handleWeightWidgetRequest();
+      refreshCloudStateAfterBoot().finally(async () => {
+        const handled = await widgetLaunch || await handleWeightWidgetRequest(true);
+        if (handled || widgetHandling) return;
         const introOpened = maybeOpenTipsIntro();
         if (!introOpened) setTimeout(maybeOpenDailyCheckin, 180);
       });

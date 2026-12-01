@@ -119,12 +119,15 @@ public class MainActivity extends BridgeActivity {
     private int lastTopCss = 0;
     private int lastBottomCss = 0;
     private String initialAuthUrl = "";
+    private boolean weightWidgetRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         registerPlugin(MasaAuthPlugin.class);
         registerPlugin(MasaNutritionLabelPlugin.class);
+        registerPlugin(MasaWeightWidgetPlugin.class);
+        weightWidgetRequest = getIntent() != null && MasaWeightWidget.ACTION_WEIGH.equals(getIntent().getAction());
         super.onCreate(savedInstanceState);
         initialAuthUrl = getIntent() != null && getIntent().getDataString() != null
             ? getIntent().getDataString()
@@ -146,6 +149,24 @@ public class MainActivity extends BridgeActivity {
         setIntent(intent);
         String url = intent != null ? intent.getDataString() : null;
         if (url != null && !url.isEmpty()) dispatchAuthUrlToWeb(url);
+        if (intent != null && MasaWeightWidget.ACTION_WEIGH.equals(intent.getAction())) {
+            weightWidgetRequest = true;
+            dispatchWeightWidgetRequest();
+        }
+    }
+
+    public synchronized boolean consumeWeightWidgetRequest() {
+        boolean requested = weightWidgetRequest;
+        weightWidgetRequest = false;
+        return requested;
+    }
+
+    private void dispatchWeightWidgetRequest() {
+        if (bridge == null || bridge.getWebView() == null) return;
+        String script = "window.dispatchEvent(new Event('masa:weight-widget'));";
+        Runnable send = () -> bridge.getWebView().evaluateJavascript(script, null);
+        bridge.getWebView().post(send);
+        bridge.getWebView().postDelayed(send, 350);
     }
 
     private void dispatchAuthUrlToWeb(String url) {
@@ -611,6 +632,18 @@ if (await exists(manifest)) {
             </intent-filter>`;
     if (!source.includes(launcherEnd)) throw new Error("No se encontró el intent-filter principal de Android.");
     source = source.replace(launcherEnd, deepLinkFilter);
+  }
+  if (!source.includes('android:name=".MasaWeightWidget"')) {
+    source = source.replace("    </application>", `        <receiver android:name=".MasaWeightWidget" android:exported="false" android:label="MASA · Peso diario">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/masa_weight_widget_info" />
+        </receiver>
+    </application>`);
   }
   await writeFile(manifest, source);
 }

@@ -1,0 +1,67 @@
+package uy.com.andresgonzalez.masa;
+
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.widget.RemoteViews;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Locale;
+
+public class MasaWeightWidget extends AppWidgetProvider {
+    public static final String ACTION_WEIGH = "uy.com.andresgonzalez.masa.WIDGET_WEIGH";
+    private static final String PREFS = "masa_weight_widget";
+
+    static String operationalDate() {
+        Calendar now = Calendar.getInstance();
+        now.add(Calendar.HOUR_OF_DAY, -3);
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.getTime());
+    }
+
+    static void setStatus(Context context, boolean ready, String loggedDate) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("ready", ready)
+            .putString("loggedDate", ready && loggedDate != null ? loggedDate : "").apply();
+        refreshAll(context);
+    }
+
+    static void refreshAll(Context context) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(context, MasaWeightWidget.class));
+        for (int id : ids) render(context, manager, id);
+    }
+
+    private static void render(Context context, AppWidgetManager manager, int id) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean ready = prefs.getBoolean("ready", false);
+        boolean done = ready && operationalDate().equals(prefs.getString("loggedDate", ""));
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.masa_weight_widget);
+        views.setTextViewText(R.id.widget_title, !ready ? "Abrir MASA" : done ? "Peso registrado" : "Registrar peso");
+        views.setTextViewText(R.id.widget_subtitle, !ready ? "Iniciá sesión" : done ? "✓ Listo por hoy" : "Tocá para ingresar");
+        views.setTextColor(R.id.widget_subtitle, done ? 0xffc8ff46 : 0xffe5ddd0);
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setAction(ready && !done ? ACTION_WEIGH : Intent.ACTION_MAIN);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent click = PendingIntent.getActivity(context, id, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        views.setOnClickPendingIntent(R.id.widget_root, click);
+        manager.updateAppWidget(id, views);
+    }
+
+    @Override
+    public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+        for (int id : ids) render(context, manager, id);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        String action = intent.getAction();
+        if (Intent.ACTION_DATE_CHANGED.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
+            || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) refreshAll(context);
+    }
+}

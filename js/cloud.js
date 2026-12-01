@@ -490,6 +490,7 @@
   }
 
   function handleSignedOut({ forgetIdentity = explicitSignOut } = {}) {
+    window.MASA_NATIVE?.weightWidget?.setStatus({ ready: false, loggedDate: "" }).catch(() => {});
     if (forgetIdentity) {
       rememberLoginEmail(session?.user?.email || readRememberedUser()?.email || "");
       forgetRememberedUser();
@@ -910,6 +911,7 @@
       rememberLoginEmail(session?.user?.email || readRememberedUser()?.email || "");
       explicitSignOut = true;
       forgetRememberedUser();
+      await window.MASA_NATIVE?.weightWidget?.setStatus({ ready: false, loggedDate: "" }).catch(() => {});
       try {
         setSyncStatus("saving", "Guardando…");
         await withTimeout(flush(), "El guardado antes de cerrar sesión");

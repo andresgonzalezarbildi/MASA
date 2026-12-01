@@ -51,3 +51,6 @@ Se incorpora el recálculo manual al retomar el registro, conservando la calibra
 
 v31.1.4
 Los rangos de Progreso se centran en hoy, se incorpora Hasta meta y se distingue la proyección futura de los registros reales. El recálculo manual queda exclusivamente en Ajustes como acción excepcional.
+
+v31.2.0
+Se agrega el widget Android de peso diario de 2 × 1, con acceso directo a una ventana de registro, estado pendiente/completado, sincronización con la cuenta y reinicio según el día operativo de MASA.
