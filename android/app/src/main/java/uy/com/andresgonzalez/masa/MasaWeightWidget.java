@@ -14,7 +14,7 @@ import java.util.Locale;
 
 public class MasaWeightWidget extends AppWidgetProvider {
     public static final String ACTION_WEIGH = "uy.com.andresgonzalez.masa.WIDGET_WEIGH";
-    private static final String PREFS = "masa_weight_widget";
+    static final String PREFS = "masa_weight_widget";
 
     static String operationalDate() {
         Calendar now = Calendar.getInstance();
@@ -24,9 +24,11 @@ public class MasaWeightWidget extends AppWidgetProvider {
 
     static void setStatus(Context context, boolean ready, String loggedDate) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean wasReady = prefs.getBoolean("ready", false);
         prefs.edit().putBoolean("ready", ready)
             .putString("loggedDate", ready && loggedDate != null ? loggedDate : "").apply();
         refreshAll(context);
+        MasaWeightReminder.onWeightStatus(context, wasReady, ready, loggedDate);
     }
 
     static void refreshAll(Context context) {

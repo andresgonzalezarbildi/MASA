@@ -645,6 +645,22 @@ if (await exists(manifest)) {
         </receiver>
     </application>`);
   }
+  if (!source.includes('android:name=".MasaWeightReminder"')) {
+    source = source.replace("    </application>", `        <receiver android:name=".MasaWeightReminder" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+    </application>`);
+  }
+  for (const permission of ["POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"]) {
+    if (!source.includes("android.permission." + permission)) {
+      source = source.replace("</manifest>", '    <uses-permission android:name="android.permission.' + permission + '" />\n</manifest>');
+    }
+  }
   await writeFile(manifest, source);
 }
 

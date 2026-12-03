@@ -1,6 +1,14 @@
 package uy.com.andresgonzalez.masa;
 
+import android.Manifest;
 import android.appwidget.AppWidgetManager;
+import android.content.Context;
+import android.view.inputmethod.InputMethodManager;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import android.content.ComponentName;
 import android.os.Build;
 import android.text.InputType;
@@ -14,7 +22,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-@CapacitorPlugin(name = "MasaWeightWidget")
+@CapacitorPlugin(name = "MasaWeightWidget", permissions = {
+    @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})
+})
 public class MasaWeightWidgetPlugin extends Plugin {
     @PluginMethod
     public void setStatus(PluginCall call) {
@@ -53,6 +63,8 @@ public class MasaWeightWidgetPlugin extends Plugin {
             input.setSingleLine(true);
             input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
             input.setHint("Peso en kg");
+            input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            input.setSelectAllOnFocus(true);
             int pad = Math.round(24 * getContext().getResources().getDisplayMetrics().density);
             FrameLayout container = new FrameLayout(getActivity());
             container.setPadding(pad, 0, pad, 0);
@@ -79,12 +91,71 @@ public class MasaWeightWidgetPlugin extends Plugin {
                     call.resolve(result);
                     dialog.dismiss();
                 });
+                input.setOnEditorActionListener((view, actionId, event) -> {
+                    if (actionId != EditorInfo.IME_ACTION_DONE) return false;
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                    return true;
+                });
                 input.requestFocus();
-                if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                input.postDelayed(() -> {
+                    if (!dialog.isShowing()) return;
+                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                }, 150);
             });
+            if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.show();
         });
+    }
+
+    @PluginMethod
+    public void showWeightKeyboard(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            View web = getBridge().getWebView();
+            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (web.hasFocus() && imm != null) imm.showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void getReminder(PluginCall call) {
+        resolveReminder(call);
+    }
+
+    @PluginMethod
+    public void setReminder(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled"));
+        if (!enabled) {
+            MasaWeightReminder.setEnabled(getContext(), false);
+            resolveReminder(call);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", call, "reminderPermission");
+            return;
+        }
+        enableReminder(call);
+    }
+
+    @PermissionCallback
+    private void reminderPermission(PluginCall call) {
+        if (getPermissionState("notifications") == PermissionState.GRANTED) enableReminder(call);
+        else resolveReminder(call);
+    }
+
+    private void enableReminder(PluginCall call) {
+        MasaWeightReminder.createChannel(getContext());
+        MasaWeightReminder.setEnabled(getContext(), MasaWeightReminder.canNotify(getContext()));
+        resolveReminder(call);
+    }
+
+    private void resolveReminder(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("enabled", MasaWeightReminder.isEnabled(getContext()));
+        result.put("allowed", MasaWeightReminder.canNotify(getContext()));
+        call.resolve(result);
     }
 
     private void cancel(PluginCall call) {

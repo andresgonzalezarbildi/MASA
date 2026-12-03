@@ -54,3 +54,6 @@ Los rangos de Progreso se centran en hoy, se incorpora Hasta meta y se distingue
 
 v31.2.0
 Se agrega el widget Android de peso diario de 2 × 1, con acceso directo a una ventana de registro, estado pendiente/completado, sincronización con la cuenta y reinicio según el día operativo de MASA.
+
+v31.2.1
+Se mejora la apertura automática del teclado decimal en el pesaje rápido y se añade un recordatorio diario opcional a las 09:00 si falta registrar el peso, independiente del widget.

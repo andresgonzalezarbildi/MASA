@@ -1741,7 +1741,7 @@
     const entry = state.weighIns.find(item => item.date === selectedDiaryDate);
     $("#quick-weight").value = entry?.weight || "";
     renderRecordWeight();
-    setTimeout(() => $("#quick-weight")?.focus(), 50);
+    focusWeightInput($("#quick-weight"));
   }
 
   function renderRecordWeight() {
@@ -4983,8 +4983,11 @@
       return;
     }
 
-    $("#daily-checkin-modal").hidden = false;
+    const modal = $("#daily-checkin-modal");
+    if (!modal.hidden) return;
+    modal.hidden = false;
     document.body.classList.add("modal-open");
+    if (isNativeRuntime()) focusWeightInput($("#daily-checkin-form").elements.weight);
   }
 
   function finishDailyCheckin(weight = null) {
@@ -5036,6 +5039,20 @@
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function focusWeightInput(input) {
+    if (!input) return;
+    input.setAttribute("inputmode", "decimal");
+    input.setAttribute("enterkeyhint", "done");
+    input.focus({ preventScroll: true });
+    if (isNativeRuntime()) {
+      setTimeout(() => {
+        if (document.activeElement === input && input.getClientRects().length) {
+          weightWidgetBridge()?.showWeightKeyboard().catch(() => {});
+        }
+      }, 150);
+    }
+  }
+
   function weightWidgetBridge() {
     return window.MASA_NATIVE?.weightWidget || null;
   }
@@ -5049,6 +5066,39 @@
     return widget.setStatus({ ready, loggedDate }).catch(error => {
       console.warn("[MASA][widget] No se pudo actualizar el widget", error);
     });
+  }
+
+  async function refreshWeightReminder() {
+    const widget = weightWidgetBridge();
+    const button = $("#toggle-weight-reminder");
+    if (!widget || !button) return;
+    try {
+      const status = await widget.getReminder();
+      button.dataset.enabled = String(Boolean(status.enabled));
+      button.setAttribute("aria-pressed", String(Boolean(status.enabled)));
+      button.textContent = status.enabled ? "Desactivar recordatorio" : "Activar recordatorio";
+      if (status.enabled && !status.allowed) setFeedback($("#weight-reminder-feedback"), "Las notificaciones están bloqueadas en Android.");
+    } catch (_) {}
+  }
+
+  async function toggleWeightReminder() {
+    const widget = weightWidgetBridge();
+    const button = $("#toggle-weight-reminder");
+    if (!widget || !button || button.disabled) return;
+    button.disabled = true;
+    const enable = button.dataset.enabled !== "true";
+    try {
+      const status = await widget.setReminder({ enabled: enable });
+      await refreshWeightReminder();
+      setFeedback($("#weight-reminder-feedback"), status.enabled && status.allowed
+        ? "Recordatorio activo: alrededor de las 09:00 si falta el peso."
+        : enable ? "Permití las notificaciones en los ajustes de Android." : "Recordatorio desactivado.",
+        enable && !status.allowed);
+    } catch (_) {
+      setFeedback($("#weight-reminder-feedback"), "No se pudo cambiar el recordatorio.", true);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   async function pinWeightWidget() {
@@ -6724,7 +6774,10 @@
     $$('[data-settings-tab]').forEach(button => button.classList.toggle("active", button.dataset.settingsTab === chosen));
     $("#settings-profile").hidden = chosen !== "profile";
     $("#settings-account").hidden = chosen !== "account";
-    if (chosen === "account") window.MASA_CLOUD?.refreshAccountSecurity?.();
+    if (chosen === "account") {
+      window.MASA_CLOUD?.refreshAccountSecurity?.();
+      refreshWeightReminder();
+    }
   }
 
   function fillProfileForm() {
@@ -7620,6 +7673,7 @@
 
     $("#quick-weight-form").addEventListener("submit", addQuickWeight);
     $("#pin-weight-widget")?.addEventListener("click", pinWeightWidget);
+    $("#toggle-weight-reminder")?.addEventListener("click", toggleWeightReminder);
     window.addEventListener("masa:weight-widget", () => handleWeightWidgetRequest(true));
     $("#edit-today-weight").addEventListener("click", showWeightEditor);
 

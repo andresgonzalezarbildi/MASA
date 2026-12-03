@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const read = path => readFile(new URL("../"+path,import.meta.url),"utf8");
+const app = await read("js/app.js");
+const html = await read("index.html");
+const root = "android/app/src/main/";
+const java = root+"java/uy/com/andresgonzalez/masa/";
+const reminder=await read(java+"MasaWeightReminder.java");
+const plugin=await read(java+"MasaWeightWidgetPlugin.java");
+const widget=await read(java+"MasaWeightWidget.java");
+const manifest=await read(root+"AndroidManifest.xml");
+const generator=await read("tools/configure-android.mjs");
+new Function(app);
+function extract(name) {
+  const start=app.indexOf("  function "+name+"(");
+  assert.ok(start>=0,name);
+  const boundary=app.slice(start+1).search(/\n  (?:async )?function /);
+  return app.slice(start,start+1+boundary);
+}
+let focused=false, shown=0;
+const attrs={};
+const input={setAttribute:(k,v)=>{attrs[k]=v},focus:()=>{focused=true},getClientRects:()=>[{}]};
+const focus=new Function("document","isNativeRuntime","weightWidgetBridge","setTimeout",extract("focusWeightInput")+"\nreturn focusWeightInput")(
+  {get activeElement(){return focused?input:null}},()=>true,()=>({showWeightKeyboard:async()=>{shown++}}),fn=>fn());
+focus(input);
+assert.equal(attrs.inputmode,"decimal");
+assert.equal(attrs.enterkeyhint,"done");
+assert.equal(shown,1);
+// Exercise the actual simple native notification predicate with JS-equivalent String.equals.
+const predicate=reminder.match(/static boolean shouldNotify\([^)]*\)\s*\{\s*return ([\s\S]*?);/)[1].replaceAll("today.equals(loggedDate)","today === loggedDate").replaceAll("today.equals(notifiedDate)","today === notifiedDate").replace("!today === loggedDate","today !== loggedDate").replace("!today === notifiedDate","today !== notifiedDate");
+const shouldNotify=new Function("enabled","ready","allowed","today","loggedDate","notifiedDate","hour","return "+predicate);
+const d="2026-12-03";
+assert.equal(shouldNotify(true,true,true,d,"","",9),true);
+assert.equal(shouldNotify(true,true,true,d,d,"",9),false);
+assert.equal(shouldNotify(true,true,true,d,"",d,9),false);
+assert.equal(shouldNotify(false,true,true,d,"","",9),false);
+assert.equal(shouldNotify(true,false,true,d,"","",9),false);
+assert.equal(shouldNotify(true,true,false,d,"","",9),false);
+assert.equal(shouldNotify(true,true,true,d,"","",22),false);
+assert.match(reminder,/setAndAllowWhileIdle/);
+assert.match(reminder,/getBoolean\("reminderEnabled", false\)/);
+assert.match(reminder,/MasaWeightWidget\.ACTION_WEIGH/);
+assert.match(widget,/MasaWeightReminder\.onWeightStatus/);
+assert.match(plugin,/TYPE_CLASS_NUMBER \| InputType\.TYPE_NUMBER_FLAG_DECIMAL/);
+assert.match(plugin,/imm\.showSoftInput\(input/);
+assert.match(plugin,/requestPermissionForAlias\("notifications"/);
+assert.match(html,/id="toggle-weight-reminder"/);
+assert.match(manifest,/android.permission.POST_NOTIFICATIONS/);
+assert.match(manifest,/android.intent.action.BOOT_COMPLETED/);
+assert.match(generator,/MasaWeightReminder/);
+console.log("Weight keyboard and reminder checks: OK");
