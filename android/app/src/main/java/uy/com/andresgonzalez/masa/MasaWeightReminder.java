@@ -92,9 +92,10 @@ public class MasaWeightReminder extends BroadcastReceiver {
             SharedPreferences p = prefs(context);
             String today = MasaWeightWidget.operationalDate();
             createChannel(context);
-            if (shouldNotify(isEnabled(context), p.getBoolean("ready", false), canNotify(context), today,
-                p.getString("loggedDate", ""), p.getString("notifiedDate", ""), Calendar.getInstance().get(Calendar.HOUR_OF_DAY))) {
-                Intent open = new Intent(context, MainActivity.class).setAction(MasaWeightWidget.ACTION_WEIGH)
+            if (shouldNotify(isEnabled(context), !MasaWeightQueue.activeUser(context).isEmpty(), canNotify(context), today,
+                p.getString("loggedDate", ""), p.getString("notifiedDate", ""), Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+                && !MasaWeightQueue.hasDate(context, MasaWeightQueue.activeUser(context), today)) {
+                Intent open = new Intent(context, MasaWeightEntryActivity.class).setAction(MasaWeightWidget.ACTION_WEIGH)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 PendingIntent tap = PendingIntent.getActivity(context, NOTIFICATION_ID, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -111,6 +112,7 @@ public class MasaWeightReminder extends BroadcastReceiver {
                 } catch (SecurityException ignored) { }
             }
         }
+        MasaWeightWidget.refreshAll(context);
         schedule(context);
     }
 }

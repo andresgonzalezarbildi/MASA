@@ -27,6 +27,11 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".MasaWeightEntryActivity"
+            android:exported="false" android:theme="@style/MasaWeightEntryTheme"
+            android:excludeFromRecents="true" android:taskAffinity="${applicationId}.weightentry"
+            android:launchMode="singleTop" />
+
         <receiver android:name=".MasaWeightWidget" android:exported="false" android:label="MASA · Peso diario">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

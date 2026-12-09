@@ -22,11 +22,13 @@ public class MasaWeightWidget extends AppWidgetProvider {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.getTime());
     }
 
-    static void setStatus(Context context, boolean ready, String loggedDate) {
+    static void setStatus(Context context, boolean ready, String loggedDate, String accountId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         boolean wasReady = prefs.getBoolean("ready", false);
-        prefs.edit().putBoolean("ready", ready)
-            .putString("loggedDate", ready && loggedDate != null ? loggedDate : "").apply();
+        String account = accountId == null ? "" : accountId;
+        ready = ready && !account.isEmpty();
+        prefs.edit().putBoolean("ready", ready).putString("accountId", account)
+            .putString("loggedDate", ready && loggedDate != null ? loggedDate : "").commit();
         refreshAll(context);
         MasaWeightReminder.onWeightStatus(context, wasReady, ready, loggedDate);
     }
@@ -39,14 +41,16 @@ public class MasaWeightWidget extends AppWidgetProvider {
 
     private static void render(Context context, AppWidgetManager manager, int id) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        boolean ready = prefs.getBoolean("ready", false);
-        boolean done = ready && operationalDate().equals(prefs.getString("loggedDate", ""));
+        String account = MasaWeightQueue.activeUser(context);
+        boolean ready = !account.isEmpty();
+        boolean done = ready && (operationalDate().equals(prefs.getString("loggedDate", ""))
+            || MasaWeightQueue.hasDate(context, account, operationalDate()));
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.masa_weight_widget);
-        views.setTextViewText(R.id.widget_title, !ready ? "Abrir MASA" : done ? "Peso registrado" : "Registrar peso");
-        views.setTextViewText(R.id.widget_subtitle, !ready ? "Iniciá sesión" : done ? "✓ Listo por hoy" : "Tocá para ingresar");
-        views.setTextColor(R.id.widget_subtitle, done ? 0xffc8ff46 : 0xffe5ddd0);
-        Intent intent = new Intent(context, MainActivity.class);
-        intent.setAction(ready && !done ? ACTION_WEIGH : Intent.ACTION_MAIN);
+        views.setTextViewText(R.id.widget_title, !ready ? "M" : done ? "✓" : "kg");
+        views.setTextViewText(R.id.widget_subtitle, !ready ? "MASA" : done ? "Listo" : "Peso");
+        views.setTextColor(R.id.widget_title, done ? 0xffc8ff46 : 0xfff2efe6);
+        Intent intent = new Intent(context, ready ? MasaWeightEntryActivity.class : MainActivity.class);
+        intent.setAction(ready ? ACTION_WEIGH : Intent.ACTION_MAIN);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent click = PendingIntent.getActivity(context, id, intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

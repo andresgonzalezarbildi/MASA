@@ -1113,7 +1113,15 @@
   }
 
   function readCachedState() {
-    return readLocalJson(cacheKey(), "leer los datos locales");
+    return readLocalJson(pendingKey(), "leer los cambios pendientes") || readLocalJson(cacheKey(), "leer los datos locales");
+  }
+
+  function hasDurableWeights(rows) {
+    if (!session?.user || !Array.isArray(rows)) return false;
+    const pending = readPersistedPendingState();
+    const confirmed = readCachedSyncedState();
+    return rows.every(row => [pending, confirmed].some(snapshot =>
+      snapshot?.weighIns?.some(item => item.date === row.date && Number(item.weight) === row.weight)));
   }
 
   function cacheSyncedState(state) {
@@ -2001,6 +2009,7 @@
     flush,
     cacheState,
     readCachedState,
+    hasDurableWeights,
     isAuthenticated,
     hasPendingChanges: () => Boolean(pendingState || syncInFlight || readPersistedPendingState()),
     finishBoot,

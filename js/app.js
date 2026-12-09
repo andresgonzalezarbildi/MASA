@@ -141,6 +141,8 @@
   let operationalDayTimer = null;
   let widgetHandling = false;
   let widgetBooted = false;
+  let widgetImportInFlight = null;
+  let nativeWeightPadOpen = false;
 
   const $ = selector => document.querySelector(selector);
   const $$ = selector => Array.from(document.querySelectorAll(selector));
@@ -1741,7 +1743,8 @@
     const entry = state.weighIns.find(item => item.date === selectedDiaryDate);
     $("#quick-weight").value = entry?.weight || "";
     renderRecordWeight();
-    focusWeightInput($("#quick-weight"));
+    if (weightWidgetBridge()) openNativeWeightPad($("#quick-weight"));
+    else focusWeightInput($("#quick-weight"));
   }
 
   function renderRecordWeight() {
@@ -4969,7 +4972,7 @@
   }
 
   function maybeOpenDailyCheckin() {
-    if (widgetHandling) return;
+    if (widgetHandling || widgetImportInFlight || nativeWeightPadOpen) return;
     const now = new Date();
     if (!dailyRolloverReached(now) || !state.configured) return;
 
@@ -4987,7 +4990,8 @@
     if (!modal.hidden) return;
     modal.hidden = false;
     document.body.classList.add("modal-open");
-    if (isNativeRuntime()) focusWeightInput($("#daily-checkin-form").elements.weight);
+    if (weightWidgetBridge()) openNativeWeightPad($("#daily-checkin-form").elements.weight, true);
+    else if (isNativeRuntime()) focusWeightInput($("#daily-checkin-form").elements.weight);
   }
 
   function finishDailyCheckin(weight = null) {
@@ -5039,6 +5043,33 @@
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  async function openNativeWeightPad(input, daily = false) {
+    const widget = weightWidgetBridge();
+    if (!widget || !input || nativeWeightPadOpen) return;
+    const user = window.MASA_CLOUD?.user?.id;
+    const date = daily ? operationalDayISO() : selectedDiaryDate;
+    nativeWeightPadOpen = true;
+    input.blur();
+    try {
+      const result = await widget.promptWeight();
+      const weight = boundedInputNumber(result?.weight, 20, 400, NaN);
+      if (!Number.isFinite(weight) || window.MASA_CLOUD?.user?.id !== user) return;
+      if (daily) {
+        finishDailyCheckin(weight);
+      } else if (date === selectedDiaryDate && input.id === "quick-weight") {
+        input.value = String(weight);
+        input.form.requestSubmit();
+      } else if (input.name === "currentWeight") {
+        input.value = String(weight);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } catch (error) {
+      console.warn("[MASA][weight] No se pudo abrir el teclado", error);
+    } finally {
+      nativeWeightPadOpen = false;
+    }
+  }
+
   function focusWeightInput(input) {
     if (!input) return;
     input.setAttribute("inputmode", "decimal");
@@ -5063,9 +5094,53 @@
     const ready = Boolean(window.MASA_CLOUD?.isAuthenticated() && state.configured && profileIsComplete(state.profile, state.weighIns));
     const today = operationalDayISO();
     const loggedDate = ready && state.weighIns.some(item => item.date === today) ? today : "";
-    return widget.setStatus({ ready, loggedDate }).catch(error => {
+    const accountId = window.MASA_CLOUD?.user?.id || "";
+    return widget.setStatus({ ready, loggedDate, accountId }).catch(error => {
       console.warn("[MASA][widget] No se pudo actualizar el widget", error);
     });
+  }
+
+  function validNativeWeightRows(rows) {
+    return (Array.isArray(rows) ? rows : []).filter(row =>
+      typeof row?.id === "string" && row.id.length > 0 && row.id.length <= 160
+      && normalizeDate(row.date) === row.date && row.date <= todayISO()
+      && Number.isFinite(row.weight) && row.weight >= 20 && row.weight <= 400);
+  }
+
+  function drainNativeWeightQueue() {
+    if (widgetImportInFlight) return widgetImportInFlight;
+    const widget = weightWidgetBridge();
+    const accountId = window.MASA_CLOUD?.user?.id;
+    if (!widget || !widgetBooted || !accountId || !state?.configured) return Promise.resolve(false);
+    widgetImportInFlight = (async () => {
+      await syncWeightWidgetStatus();
+      const result = await widget.getPendingWeights({ accountId });
+      if (window.MASA_CLOUD?.user?.id !== accountId) return false;
+      const rows = validNativeWeightRows(result?.rows);
+      if (!rows.length) return false;
+      const changed = rows.some(row => !state.weighIns.some(item => item.date === row.date && item.weight === row.weight));
+      if (changed || !window.MASA_CLOUD.hasDurableWeights(rows)) {
+        state.weighIns = mergeWeighIns(state.weighIns, rows);
+        if (rows.some(row => row.date === operationalDayISO())) {
+          state.lastCheckinDate = operationalDayISO();
+          $("#daily-checkin-modal").hidden = true;
+          updateModalBodyState();
+        }
+        saveState(state);
+        render();
+      }
+      // The native outbox is removed only after the authenticated account's
+      // pending-sync state (or confirmed remote baseline) contains these weights.
+      if (window.MASA_CLOUD.hasDurableWeights(rows)) {
+        await syncWeightWidgetStatus();
+        await widget.acknowledgeWeights({ accountId, ids: rows.map(row => row.id) });
+      }
+      return true;
+    })().catch(error => {
+      console.warn("[MASA][widget] El pesaje sigue guardado en el dispositivo", error);
+      return false;
+    }).finally(() => { widgetImportInFlight = null; });
+    return widgetImportInFlight;
   }
 
   async function refreshWeightReminder() {
@@ -7667,11 +7742,33 @@
     $("#diary-date-button").addEventListener("click", openDiaryCalendar);
     $("#diary-native-date").addEventListener("change", event => setSelectedDiaryDate(event.target.value));
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) syncOperationalDay();
+      if (!document.hidden) drainNativeWeightQueue().finally(syncOperationalDay);
     });
-    window.addEventListener("focus", syncOperationalDay);
+    window.addEventListener("focus", () => {
+      drainNativeWeightQueue().finally(syncOperationalDay);
+    });
 
     $("#quick-weight-form").addEventListener("submit", addQuickWeight);
+    if (weightWidgetBridge()) {
+      for (const [input, daily] of [
+        [$("#quick-weight"), false], [$("#daily-checkin-form").elements.weight, true],
+        [$("#profile-form").elements.currentWeight, false]
+      ]) {
+        input.readOnly = true;
+        input.addEventListener("click", () => openNativeWeightPad(input, daily));
+        input.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openNativeWeightPad(input, daily);
+          }
+        });
+      }
+      weightWidgetBridge().addListener("pendingWeight", () => {
+        drainNativeWeightQueue().then(changed => {
+          if (changed) window.MASA_CLOUD.flush().catch(() => {});
+        });
+      }).catch(() => {});
+    }
     $("#pin-weight-widget")?.addEventListener("click", pinWeightWidget);
     $("#toggle-weight-reminder")?.addEventListener("click", toggleWeightReminder);
     window.addEventListener("masa:weight-widget", () => handleWeightWidgetRequest(true));
@@ -7947,7 +8044,7 @@
   }
 
   function cloudRefreshBlocked() {
-    if (widgetHandling) return true;
+    if (widgetHandling || widgetImportInFlight || nativeWeightPadOpen) return true;
     return [
       "food-modal",
       "food-editor-modal",
@@ -8137,8 +8234,10 @@
       const cachedState = window.MASA_CLOUD.readCachedState();
       renderInitialApplication(cachedState || emptyState());
       widgetBooted = true;
+      await drainNativeWeightQueue();
       const widgetLaunch = handleWeightWidgetRequest();
       refreshCloudStateAfterBoot().finally(async () => {
+        await drainNativeWeightQueue();
         const handled = await widgetLaunch || await handleWeightWidgetRequest(true);
         if (handled || widgetHandling) return;
         const introOpened = maybeOpenTipsIntro();

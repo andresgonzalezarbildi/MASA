@@ -1,6 +1,9 @@
 package uy.com.andresgonzalez.masa;
 
 import android.Manifest;
+import java.lang.ref.WeakReference;
+import org.json.JSONArray;
+import com.getcapacitor.JSArray;
 import android.appwidget.AppWidgetManager;
 import android.content.Context;
 import android.view.inputmethod.InputMethodManager;
@@ -26,9 +29,49 @@ import com.getcapacitor.annotation.CapacitorPlugin;
     @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})
 })
 public class MasaWeightWidgetPlugin extends Plugin {
+    private static WeakReference<MasaWeightWidgetPlugin> instance = new WeakReference<>(null);
+
+    @Override public void load() { instance = new WeakReference<>(this); }
+
+    static void notifyPendingWeight() {
+        MasaWeightWidgetPlugin plugin = instance.get();
+        if (plugin != null && plugin.getActivity() != null) {
+            plugin.getActivity().runOnUiThread(() -> plugin.notifyListeners("pendingWeight", new JSObject()));
+        }
+    }
+
+    private boolean matchesAccount(String account) {
+        if (account == null || account.isEmpty()) return false;
+        return account.equals(getContext().getSharedPreferences(MasaWeightWidget.PREFS, Context.MODE_PRIVATE)
+            .getString("accountId", ""));
+    }
+
+    @PluginMethod
+    public void getPendingWeights(PluginCall call) {
+        String account = call.getString("accountId");
+        if (!matchesAccount(account)) { call.reject("Cuenta no disponible"); return; }
+        try {
+            JSONArray rows = MasaWeightQueue.pending(getContext(), account);
+            JSObject result = new JSObject();
+            result.put("rows", new JSArray(rows.toString()));
+            call.resolve(result);
+        } catch (Exception e) { call.reject("No se pudieron leer los pesajes pendientes"); }
+    }
+
+    @PluginMethod
+    public void acknowledgeWeights(PluginCall call) {
+        String account = call.getString("accountId");
+        if (!matchesAccount(account)) { call.reject("Cuenta no disponible"); return; }
+        try {
+            JSONArray ids = call.getArray("ids");
+            if (ids != null) MasaWeightQueue.acknowledge(getContext(), account, ids);
+            MasaWeightWidget.refreshAll(getContext());
+            call.resolve();
+        } catch (Exception e) { call.reject("No se pudo confirmar el guardado local"); }
+    }
     @PluginMethod
     public void setStatus(PluginCall call) {
-        MasaWeightWidget.setStatus(getContext(), Boolean.TRUE.equals(call.getBoolean("ready")), call.getString("loggedDate"));
+        MasaWeightWidget.setStatus(getContext(), Boolean.TRUE.equals(call.getBoolean("ready")), call.getString("loggedDate"), call.getString("accountId"));
         call.resolve();
     }
 
@@ -58,55 +101,15 @@ public class MasaWeightWidgetPlugin extends Plugin {
 
     @PluginMethod
     public void promptWeight(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            EditText input = new EditText(getActivity());
-            input.setSingleLine(true);
-            input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-            input.setHint("Peso en kg");
-            input.setImeOptions(EditorInfo.IME_ACTION_DONE);
-            input.setSelectAllOnFocus(true);
-            int pad = Math.round(24 * getContext().getResources().getDisplayMetrics().density);
-            FrameLayout container = new FrameLayout(getActivity());
-            container.setPadding(pad, 0, pad, 0);
-            container.addView(input, new FrameLayout.LayoutParams(-1, -2));
-            AlertDialog dialog = new AlertDialog.Builder(getActivity())
-                .setTitle("Registrar peso de hoy")
-                .setMessage("Ingresá tu peso en kilogramos.")
-                .setView(container)
-                .setNegativeButton("Cancelar", (d, w) -> cancel(call))
-                .setPositiveButton("OK", null)
-                .create();
-            dialog.setOnCancelListener(d -> cancel(call));
-            dialog.setOnShowListener(d -> {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                    double value;
-                    try { value = Double.parseDouble(input.getText().toString().trim().replace(',', '.')); }
-                    catch (NumberFormatException error) { value = Double.NaN; }
-                    if (!Double.isFinite(value) || value < 20 || value > 400) {
-                        input.setError("Ingresá un peso entre 20 y 400 kg.");
-                        return;
-                    }
-                    JSObject result = new JSObject();
-                    result.put("weight", value);
-                    call.resolve(result);
-                    dialog.dismiss();
-                });
-                input.setOnEditorActionListener((view, actionId, event) -> {
-                    if (actionId != EditorInfo.IME_ACTION_DONE) return false;
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-                    return true;
-                });
-                input.requestFocus();
-                input.postDelayed(() -> {
-                    if (!dialog.isShowing()) return;
-                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                }, 150);
-            });
-            if (dialog.getWindow() != null) dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            dialog.show();
-        });
+        getActivity().runOnUiThread(() -> MasaWeightPad.show(getActivity(), new MasaWeightPad.Result() {
+            @Override public boolean onWeight(double weight) {
+                JSObject result = new JSObject();
+                result.put("weight", weight);
+                call.resolve(result);
+                return true;
+            }
+            @Override public void onCancel() { cancel(call); }
+        }));
     }
 
     @PluginMethod

@@ -661,6 +661,13 @@ if (await exists(manifest)) {
       source = source.replace("</manifest>", '    <uses-permission android:name="android.permission.' + permission + '" />\n</manifest>');
     }
   }
+  if (!source.includes('android:name=".MasaWeightEntryActivity"')) {
+    source = source.replace("    </application>", `        <activity android:name=".MasaWeightEntryActivity"
+            android:exported="false" android:theme="@style/MasaWeightEntryTheme"
+            android:excludeFromRecents="true" android:taskAffinity="\${applicationId}.weightentry"
+            android:launchMode="singleTop" />
+    </application>`);
+  }
   await writeFile(manifest, source);
 }
 

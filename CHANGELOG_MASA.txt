@@ -57,3 +57,6 @@ Se agrega el widget Android de peso diario de 2 × 1, con acceso directo a una v
 
 v31.2.1
 Se mejora la apertura automática del teclado decimal en el pesaje rápido y se añade un recordatorio diario opcional a las 09:00 si falta registrar el peso, independiente del widget.
+
+v31.3.0
+Widget de peso de 1 × 1 y ventana nativa independiente con teclado grande de calculadora. Los pesajes se guardan sin iniciar la pantalla principal, en una cola privada por cuenta que se incorpora a la sincronización habitual. El recordatorio abre la misma ventana.

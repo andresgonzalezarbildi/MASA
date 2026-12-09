@@ -34,20 +34,20 @@ const model=new Function("window","state","operationalDayISO","profileIsComplete
   (existing,incoming)=>[...existing.filter(x=>!incoming.some(y=>y.date===x.date)),...incoming],
   ()=>{saves++},()=>({hidden:false}),()=>{},()=>{},()=>{settings++},()=>{});
 await model.syncWeightWidgetStatus();
-assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:""});
+assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:"",accountId:"account-a"});
 assert.equal(await model.handleWeightWidgetRequest(),true);
 assert.deepEqual(state.weighIns,[{date:"2026-12-01",weight:80.4}]);
 assert.equal(state.lastCheckinDate,today);
 assert.equal(saves,1);
 assert.equal(flushes,1);
 assert.equal(returns,1);
-assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:today});
+assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:today,accountId:"account-a"});
 request=true;
 await model.handleWeightWidgetRequest();
 assert.equal(prompts,1); // no second weigh-in on the same day
 today="2026-12-02";
 await model.syncWeightWidgetStatus();
-assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:""});
+assert.deepEqual(statuses.at(-1),{ready:true,loggedDate:"",accountId:"account-a"});
 request=true;nextWeight={cancelled:true};
 await model.handleWeightWidgetRequest();
 assert.equal(saves,1); // cancel doesn't mark the next day complete
@@ -56,7 +56,7 @@ await model.handleWeightWidgetRequest();
 assert.equal(saves,1);
 user=null;ready=false;
 await model.syncWeightWidgetStatus();
-assert.deepEqual(statuses.at(-1),{ready:false,loggedDate:""});
+assert.deepEqual(statuses.at(-1),{ready:false,loggedDate:"",accountId:""});
 assert.equal(await model.handleWeightWidgetRequest(),false);
 assert.match(html,/id="pin-weight-widget"/);
 assert.match(manifest,/android:name="\.MasaWeightWidget" android:exported="false"/);
@@ -64,8 +64,8 @@ assert.match(generator,/registerPlugin\(MasaWeightWidgetPlugin\.class\)/);
 assert.match(generator,/masa_weight_widget_info/);
 assert.match(vendor,/registerPlugin\("MasaWeightWidget"\)/);
 assert.match(cloud,/weightWidget\?\.setStatus\(\{ ready: false, loggedDate: "" \}\)/);
-assert.match(metadata,/android:targetCellWidth="2" android:targetCellHeight="1"/);
+assert.match(metadata,/android:targetCellWidth="1" android:targetCellHeight="1"/);
 assert.match(provider,/now\.add\(Calendar\.HOUR_OF_DAY, -3\)/);
 assert.match(provider,/FLAG_IMMUTABLE/);
-assert.match(plugin,/Double\.isFinite\(value\)/);
+assert.match(plugin,/MasaWeightPad\.show/);
 console.log("Weight widget bridge tests: OK");
